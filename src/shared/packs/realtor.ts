@@ -1,0 +1,182 @@
+import type { IndustryPack } from "./types.ts";
+
+const t = (en: string, es: string) => ({ en, es });
+
+export const realtorPack: IndustryPack = {
+  id: "realtor",
+  version: 1,
+  name: "Real estate",
+  subtypes: [
+    { key: "residential", name: "Residential sales" },
+    { key: "rentals", name: "Rentals and property management" },
+    { key: "commercial", name: "Commercial" },
+    { key: "brokerage", name: "Brokerage or team" },
+  ],
+  vocabulary: { contact: "Lead", contacts: "Leads", deal: "Deal", deals: "Deals" },
+  departments: [
+    { name: "Sales", keywords: ["buy", "comprar", "house", "casa", "home"], color: "#c8371e" },
+    { name: "Listings", keywords: ["sell", "vender", "list", "valuation"], color: "#3c5a72" },
+    { name: "Rentals", keywords: ["rent", "alquiler", "renta", "lease", "apartment"], color: "#1f7a4d" },
+    { name: "Property management", keywords: ["repair", "maintenance", "reparación"], color: "#8a6d1f" },
+  ],
+  contactTypes: [
+    {
+      key: "buyer",
+      label: t("Buyer", "Comprador"),
+      fields: [
+        { key: "budget_min", label: t("Budget from", "Presupuesto desde"), type: "money", aiCollectable: true },
+        { key: "budget_max", label: t("Budget to", "Presupuesto hasta"), type: "money", aiCollectable: true },
+        { key: "areas", label: t("Areas", "Zonas"), type: "multiselect", aiCollectable: true },
+        { key: "property_type", label: t("Property type", "Tipo de propiedad"), type: "select", options: ["House", "Condo", "Townhouse", "Multifamily", "Land", "Commercial"], aiCollectable: true },
+        { key: "beds", label: t("Bedrooms", "Habitaciones"), type: "number", aiCollectable: true },
+        { key: "baths", label: t("Bathrooms", "Baños"), type: "number", aiCollectable: true },
+        { key: "financing", label: t("Financing", "Financiamiento"), type: "select", options: ["Cash", "Conventional", "FHA", "VA", "Other"], aiCollectable: true },
+        { key: "preapproved", label: t("Pre-approved", "Pre-aprobado"), type: "boolean", aiCollectable: true },
+        { key: "lender", label: t("Lender", "Prestamista"), type: "text" },
+        { key: "timeline", label: t("Timeline", "Plazo"), type: "select", options: ["0-30 days", "1-3 months", "3-6 months", "6+ months"], aiCollectable: true },
+        { key: "must_haves", label: t("Must-haves", "Imprescindibles"), type: "longtext", aiCollectable: true },
+      ],
+    },
+    {
+      key: "seller",
+      label: t("Seller", "Vendedor"),
+      fields: [
+        { key: "property_address", label: t("Property address", "Dirección"), type: "address", required: true, aiCollectable: true },
+        { key: "estimated_value", label: t("Estimated value", "Valor estimado"), type: "money" },
+        { key: "motivation", label: t("Motivation", "Motivo"), type: "longtext", aiCollectable: true },
+        { key: "timeline", label: t("Timeline", "Plazo"), type: "select", options: ["0-30 days", "1-3 months", "3-6 months", "6+ months"], aiCollectable: true },
+        { key: "mortgage_payoff", label: t("Mortgage payoff", "Saldo hipoteca"), type: "money" },
+        { key: "listing_expires", label: t("Listing agreement ends", "Fin del contrato"), type: "date" },
+      ],
+    },
+    {
+      key: "tenant",
+      label: t("Tenant", "Inquilino"),
+      fields: [
+        { key: "monthly_budget", label: t("Monthly budget", "Presupuesto mensual"), type: "money", aiCollectable: true },
+        { key: "move_in", label: t("Move-in date", "Fecha de mudanza"), type: "date", aiCollectable: true },
+        { key: "lease_months", label: t("Lease length (months)", "Duración (meses)"), type: "number", aiCollectable: true },
+        { key: "pets", label: t("Pets", "Mascotas"), type: "text", aiCollectable: true },
+        { key: "screening_status", label: t("Screening", "Evaluación"), type: "select", options: ["Not started", "Submitted", "Approved", "Declined"] },
+      ],
+    },
+    {
+      key: "landlord",
+      label: t("Landlord or owner", "Propietario"),
+      fields: [
+        { key: "units_owned", label: t("Units owned", "Unidades"), type: "number" },
+        { key: "management_agreement", label: t("Management agreement", "Contrato de administración"), type: "boolean" },
+      ],
+    },
+    {
+      key: "investor",
+      label: t("Investor", "Inversionista"),
+      fields: [
+        { key: "strategy", label: t("Strategy", "Estrategia"), type: "select", options: ["Flip", "Rental", "Multifamily", "Commercial"] },
+        { key: "target_cap_rate", label: t("Target cap rate %", "Cap rate objetivo %"), type: "number" },
+        { key: "exchange_1031_deadline", label: t("1031 deadline", "Fecha límite 1031"), type: "date" },
+      ],
+    },
+    {
+      key: "partner",
+      label: t("Partner", "Socio"),
+      fields: [
+        { key: "partner_role", label: t("Role", "Rol"), type: "select", options: ["Lender", "Title", "Inspector", "Appraiser", "Attorney", "Contractor"] },
+      ],
+    },
+  ],
+  recordTypes: [
+    {
+      key: "property",
+      label: t("Property", "Propiedad"),
+      labelPlural: t("Properties", "Propiedades"),
+      statuses: ["Coming soon", "Active", "Pending", "Under contract", "Sold", "For rent", "Leased", "Off market"],
+      fields: [
+        { key: "address", label: t("Address", "Dirección"), type: "address", required: true },
+        { key: "price", label: t("Price", "Precio"), type: "money" },
+        { key: "property_type", label: t("Type", "Tipo"), type: "select", options: ["House", "Condo", "Townhouse", "Apartment building", "Unit", "Commercial", "Land"] },
+        { key: "beds", label: t("Bedrooms", "Habitaciones"), type: "number" },
+        { key: "baths", label: t("Bathrooms", "Baños"), type: "number" },
+        { key: "sqft", label: t("Square feet", "Pies cuadrados"), type: "number" },
+        { key: "mls_number", label: t("MLS #", "MLS #"), type: "text" },
+        { key: "hoa", label: t("HOA per month", "HOA mensual"), type: "money" },
+        { key: "showing_instructions", label: t("Showing instructions", "Instrucciones de visita"), type: "longtext" },
+        { key: "parent_building", label: t("Building (for units)", "Edificio (para unidades)"), type: "text" },
+      ],
+    },
+  ],
+  pipelines: [
+    {
+      key: "buyer",
+      name: "Buyers",
+      contactTypes: ["buyer", "investor"],
+      stages: [
+        { key: "new", name: "New lead" },
+        { key: "contacted", name: "Contacted" },
+        { key: "qualified", name: "Qualified" },
+        { key: "preapproved", name: "Pre-approved" },
+        { key: "showing", name: "Showing", clientMessage: t("Your showing is confirmed. We'll send the address and details before the visit.", "Tu visita está confirmada. Te enviaremos la dirección y detalles antes de la cita.") },
+        { key: "offer", name: "Offer made", clientMessage: t("Your offer has been submitted. I'll update you as soon as the seller responds.", "Tu oferta fue enviada. Te aviso en cuanto el vendedor responda.") },
+        { key: "contract", name: "Under contract", clientMessage: t("Congratulations, you're under contract! Next up: inspection and appraisal.", "¡Felicidades, estás bajo contrato! Siguiente paso: inspección y avalúo.") },
+        { key: "inspection", name: "Inspection" },
+        { key: "appraisal", name: "Appraisal" },
+        { key: "clear_to_close", name: "Clear to close", clientMessage: t("You're clear to close! We'll confirm the closing date and time.", "¡Aprobado para cerrar! Confirmaremos fecha y hora del cierre.") },
+        { key: "closed", name: "Closed", won: true, clientMessage: t("Welcome home! Thank you for trusting us.", "¡Bienvenido a tu nuevo hogar! Gracias por confiar en nosotros.") },
+        { key: "lost", name: "Lost", lost: true },
+      ],
+    },
+    {
+      key: "seller",
+      name: "Sellers",
+      contactTypes: ["seller", "landlord"],
+      stages: [
+        { key: "lead", name: "Lead" },
+        { key: "valuation", name: "Valuation sent" },
+        { key: "appointment", name: "Listing appointment" },
+        { key: "listed", name: "Listed", clientMessage: t("Your home is now live on the market!", "¡Tu propiedad ya está publicada!") },
+        { key: "offer", name: "Offer received" },
+        { key: "contract", name: "Under contract" },
+        { key: "closed", name: "Closed", won: true },
+        { key: "lost", name: "Lost", lost: true },
+      ],
+    },
+    {
+      key: "rental",
+      name: "Rentals",
+      contactTypes: ["tenant"],
+      stages: [
+        { key: "inquiry", name: "Inquiry" },
+        { key: "showing", name: "Showing" },
+        { key: "application", name: "Application" },
+        { key: "screening", name: "Screening" },
+        { key: "lease_signed", name: "Lease signed", won: true, clientMessage: t("Your lease is signed. Welcome!", "Tu contrato está firmado. ¡Bienvenido!") },
+        { key: "move_in", name: "Move-in" },
+        { key: "lost", name: "Lost", lost: true },
+      ],
+    },
+  ],
+  templates: [
+    { key: "new_lead_welcome", category: "utility", body: t("Hi {{1}}, thanks for reaching out to {{2}}! What area and budget are you looking at?", "Hola {{1}}, ¡gracias por contactar a {{2}}! ¿Qué zona y presupuesto tienes en mente?") },
+    { key: "showing_reminder", category: "utility", body: t("Reminder: your showing at {{1}} is tomorrow at {{2}}.", "Recordatorio: tu visita en {{1}} es mañana a las {{2}}.") },
+    { key: "new_listing_match", category: "marketing", body: t("Hi {{1}}, a new home matches what you're looking for: {{2}}, {{3}}. Want to see it?", "Hola {{1}}, una nueva propiedad coincide con lo que buscas: {{2}}, {{3}}. ¿Quieres verla?") },
+    { key: "price_drop", category: "marketing", body: t("Price drop! {{1}} is now {{2}}.", "¡Bajó de precio! {{1}} ahora está en {{2}}.") },
+    { key: "home_anniversary", category: "marketing", body: t("Happy home anniversary, {{1}}! If friends need help buying or selling, I'm here.", "¡Feliz aniversario en tu hogar, {{1}}! Si tus amigos necesitan ayuda para comprar o vender, aquí estoy.") },
+  ],
+  automations: [
+    { key: "instant_lead_reply", name: "Instant AI lead reply", description: "Answer new leads in seconds, ask budget, area, timeline and financing, then book a call or showing.", trigger: { type: "new_contact" }, actions: [{ type: "ai_reply", goal: "qualify_buyer_or_seller" }, { type: "assign", to: "round_robin" }], enabledByDefault: true },
+    { key: "showing_reminders", name: "Showing reminders", description: "Remind the client one day before a showing.", trigger: { type: "stage_entered", pipeline: "buyer", stage: "showing" }, actions: [{ type: "send_template", template: "showing_reminder" }], enabledByDefault: true },
+    { key: "price_drop_matcher", name: "Price-drop matcher", description: "When a listing price drops, message matching buyers.", trigger: { type: "record_changed", recordType: "property", field: "price" }, actions: [{ type: "send_template", template: "price_drop" }], enabledByDefault: false },
+    { key: "lead_no_reply", name: "Follow up quiet leads", description: "Nudge the agent when a lead has not heard from us in 48 hours.", trigger: { type: "no_reply", hours: 48 }, actions: [{ type: "create_task", title: "Follow up with lead" }], enabledByDefault: true },
+  ],
+  ai: {
+    tone: "Warm, quick and professional real estate assistant. Short messages suited to WhatsApp.",
+    neverDo: [
+      "Describe neighborhoods, schools or residents by race, religion, national origin, sex, disability or familial status (fair housing).",
+      "Give legal or tax advice.",
+      "Promise a price, appraisal value or approval.",
+    ],
+    intakeGoal: "Learn whether they want to buy, sell or rent, then collect budget, area, timeline and financing, and offer times for a call or showing.",
+  },
+  dashboard: ["new_leads", "first_reply_time", "showings", "pipeline_value", "lead_sources", "funnel", "agent_response"],
+  integrations: ["mls_reso", "zillow_leads", "google_calendar"],
+};
