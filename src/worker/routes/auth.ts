@@ -85,7 +85,7 @@ authRoutes.post("/login", async (c) => {
   const memberships = await db
     .prepare(
       `SELECT m.company_id FROM memberships m JOIN companies c ON c.id = m.company_id
-        WHERE m.user_id = ? AND m.is_active = 1 AND c.plan_status != 'canceled' ORDER BY m.created_at`,
+        WHERE m.user_id = ? AND m.is_active = 1 ORDER BY m.created_at`,
     )
     .bind(user.id)
     .all<{ company_id: string }>();
@@ -126,7 +126,7 @@ authRoutes.get("/me", requireAuth, async (c) => {
   const db = c.env.DB;
   const [company, companies] = await Promise.all([
     db
-      .prepare("SELECT id, name, slug, industry, industry_subtype, plan, plan_status, trial_ends_at, default_language, timezone FROM companies WHERE id = ?")
+      .prepare("SELECT id, name, slug, industry, industry_subtype, plan, plan_status, trial_ends_at, current_period_end, default_language, timezone, review_link, booking_link FROM companies WHERE id = ?")
       .bind(auth.companyId)
       .first(),
     db
@@ -148,6 +148,8 @@ authRoutes.get("/me", requireAuth, async (c) => {
     departmentIds: auth.departmentIds,
     leadDepartmentIds: auth.leadDepartmentIds,
     plan: PLANS[auth.plan],
+    planStatus: auth.planStatus,
+    billingActive: auth.billingActive,
     pack,
   });
 });

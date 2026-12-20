@@ -18,8 +18,15 @@
     }
   ],
   "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "crm-saas-media" }],
+  "ai": { "binding": "AI" },
+  // Every minute: retry queued messages. At :00 also run time-based automations.
+  "triggers": { "crons": ["* * * * *"] },
   "vars": {
     "APP_NAME": "ClientLine",
-    "PUBLIC_ORIGIN": "http://localhost:5173"
+    "PUBLIC_ORIGIN": "http://localhost:5173",
+    "META_GRAPH_VERSION": "v25.0"
+    // Set with `wrangler secret put`: ENCRYPTION_KEY, META_APP_ID, META_APP_SECRET, META_CONFIG_ID,
+    // META_WEBHOOK_VERIFY_TOKEN, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET,
+    // STRIPE_PRICE_STARTER, STRIPE_PRICE_GROWTH, STRIPE_PRICE_PRO
   }
 }

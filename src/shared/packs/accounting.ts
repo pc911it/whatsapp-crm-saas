@@ -100,10 +100,10 @@ export const accountingPack: IndustryPack = {
     },
   ],
   templates: [
-    { key: "missing_documents", category: "utility", body: t("Hi {{1}}, we still need: {{2}}. Just send a photo here.", "Hola {{1}}, aún necesitamos: {{2}}. Solo envía una foto aquí.") },
-    { key: "deadline_reminder", category: "utility", body: t("Reminder: {{1}} is due on {{2}}.", "Recordatorio: {{1}} vence el {{2}}.") },
-    { key: "ready_to_sign", category: "utility", body: t("Hi {{1}}, your return is ready to sign: {{2}}", "Hola {{1}}, tu declaración está lista para firmar: {{2}}") },
-    { key: "season_open", category: "marketing", body: t("Tax season is open! Book your appointment with {{1}}: {{2}}", "¡Abrió la temporada de impuestos! Agenda tu cita con {{1}}: {{2}}") },
+    { key: "missing_documents", params: ["contact.first_name", "manual"], category: "utility", body: t("Hi {{1}}, we still need: {{2}}. Just send a photo here.", "Hola {{1}}, aún necesitamos: {{2}}. Solo envía una foto aquí.") },
+    { key: "deadline_reminder", params: ["manual", "manual"], category: "utility", body: t("Reminder: {{1}} is due on {{2}}.", "Recordatorio: {{1}} vence el {{2}}.") },
+    { key: "ready_to_sign", params: ["contact.first_name", "manual"], category: "utility", body: t("Hi {{1}}, your return is ready to sign: {{2}}", "Hola {{1}}, tu declaración está lista para firmar: {{2}}") },
+    { key: "season_open", params: ["company.name", "company.booking_link"], category: "marketing", body: t("Tax season is open! Book your appointment with {{1}}: {{2}}", "¡Abrió la temporada de impuestos! Agenda tu cita con {{1}}: {{2}}") },
   ],
   automations: [
     { key: "missing_docs", name: "Missing documents", description: "Remind the client every 3 days until checklist items arrive.", trigger: { type: "stage_entered", pipeline: "tax_return", stage: "collecting_docs" }, actions: [{ type: "send_template", template: "missing_documents" }], enabledByDefault: true },

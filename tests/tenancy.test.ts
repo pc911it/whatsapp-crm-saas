@@ -1,11 +1,16 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { api, signup, testEnv } from "./helpers/client.ts";
+import { afterEach } from "vitest";
+import { api, connectWhatsApp, mockProviders, signup, testEnv } from "./helpers/client.ts";
 
 let call: ReturnType<typeof api>;
 let a: Awaited<ReturnType<typeof signup>>;
 let b: Awaited<ReturnType<typeof signup>>;
 
+let mock: ReturnType<typeof mockProviders>;
+afterEach(() => mock.restore());
+
 beforeEach(async () => {
+  mock = mockProviders();
   call = api(testEnv());
   a = await signup(call, "realtor", "owner@vista.test", "Vista Homes");
   b = await signup(call, "contractor", "owner@prime.test", "Prime Build");
@@ -123,7 +128,7 @@ describe("departments and who talks to whom", () => {
     expect((await call("GET", "/api/inbox/conversations", { token: agentToken })).data.conversations).toHaveLength(0);
 
     // Agents cannot connect WhatsApp or manage the team.
-    expect((await call("POST", "/api/channels", { token: agentToken, body: { kind: "whatsapp", provider: "meta", displayNumber: "+13055550000" } })).status).toBe(403);
+    expect((await connectWhatsApp(call, agentToken)).status).toBe(403);
     expect((await call("POST", "/api/members", { token: agentToken, body: { email: "z@z.test", fullName: "Zed Z", role: "agent" } })).status).toBe(403);
   });
 
@@ -145,7 +150,7 @@ describe("departments and who talks to whom", () => {
     expect((await call("POST", "/api/members", { token: adminToken, body: { email: "o2@vista.test", fullName: "Other Owner", role: "owner" } })).status).toBe(403);
     expect((await call("PATCH", `/api/members/${a.userId}`, { token: adminToken, body: { role: "agent" } })).status).toBe(403);
     // Admins can connect the company's WhatsApp number.
-    expect((await call("POST", "/api/channels", { token: adminToken, body: { kind: "whatsapp", provider: "meta", displayNumber: "+13055550000" } })).status).toBe(201);
+    expect((await connectWhatsApp(call, adminToken)).status).toBe(201);
   });
 
   it("deactivated employees are signed out immediately", async () => {
@@ -159,8 +164,8 @@ describe("departments and who talks to whom", () => {
 
 describe("plan limits", () => {
   it("enforces WhatsApp number and seat limits for the trial plan", async () => {
-    expect((await call("POST", "/api/channels", { token: a.token, body: { kind: "whatsapp", provider: "meta", displayNumber: "+13055550000" } })).status).toBe(201);
-    const second = await call("POST", "/api/channels", { token: a.token, body: { kind: "whatsapp", provider: "meta", displayNumber: "+13055550001" } });
+    expect((await connectWhatsApp(call, a.token)).status).toBe(201);
+    const second = await connectWhatsApp(call, a.token, "555000222");
     expect(second.status).toBe(402);
     for (let i = 0; i < 4; i++) {
       expect((await call("POST", "/api/members", { token: a.token, body: { email: `s${i}@vista.test`, fullName: `Seat ${i}`, role: "agent" } })).status).toBe(201);
@@ -171,7 +176,7 @@ describe("plan limits", () => {
 
 describe("messaging", () => {
   it("replies on WhatsApp inside the 24-hour window and queues stage updates in the client's language", async () => {
-    await call("POST", "/api/channels", { token: a.token, body: { kind: "whatsapp", provider: "meta", displayNumber: "+13055550000" } });
+    await connectWhatsApp(call, a.token);
     const chat = await call("POST", "/api/inbox/simulate-inbound", { token: a.token, body: { phone: "+13055550130", name: "Ana", text: "Hola, busco casa" } });
     const sent = await call("POST", `/api/inbox/conversations/${chat.data.conversationId}/messages`, { token: a.token, body: { body: "¡Hola Ana! ¿Qué zona buscas?" } });
     expect(sent.status).toBe(201);

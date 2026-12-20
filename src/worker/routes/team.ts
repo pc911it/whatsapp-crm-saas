@@ -203,56 +203,6 @@ teamRoutes.delete("/departments/:id", requireCapability("departments.manage"), a
   return c.json({ ok: true });
 });
 
-/* ---------------- Channels (WhatsApp and SMS numbers) ---------------- */
-
-teamRoutes.get("/channels", async (c) => {
-  const { companyId } = c.get("auth");
-  const rows = await c.env.DB
-    .prepare("SELECT id, kind, provider, display_number, label, status, default_department_id, created_at FROM channels WHERE company_id = ? ORDER BY created_at")
-    .bind(companyId)
-    .all();
-  return c.json({ channels: rows.results });
-});
-
-const channelSchema = z.object({
-  kind: z.enum(["whatsapp", "sms"]),
-  provider: z.enum(["meta", "twilio", "telnyx"]),
-  displayNumber: z.string().trim().regex(/^\+[1-9]\d{6,14}$/, "Use international format, e.g. +13055550100"),
-  label: z.string().trim().max(60).default(""),
-  defaultDepartmentId: z.string().optional(),
-});
-
-/**
- * Only the company's owner or admins connect numbers. This records the number as pending;
- * Meta Embedded Signup (WhatsApp) or the SMS provider setup completes it in the next phase.
- */
-teamRoutes.post("/channels", requireCapability("channels.manage"), async (c) => {
-  const body = await parseBody(c, channelSchema);
-  if (!body.ok) return body.res;
-  const auth = c.get("auth");
-  const db = c.env.DB;
-  if (body.data.kind === "whatsapp" && body.data.provider !== "meta") return c.json({ error: "WhatsApp numbers connect through Meta" }, 400);
-  if (body.data.kind === "sms" && body.data.provider === "meta") return c.json({ error: "SMS numbers connect through Twilio or Telnyx" }, 400);
-  try {
-    await assertWithinLimit(db, auth.companyId, auth.plan, body.data.kind === "whatsapp" ? "whatsappNumbers" : "smsNumbers");
-  } catch (e) {
-    return c.json(limitResponse(e), 402);
-  }
-  if (body.data.defaultDepartmentId && (await ownedDepartmentIds(db, auth.companyId, [body.data.defaultDepartmentId])) === null) {
-    return c.json({ error: "Unknown department" }, 400);
-  }
-  const id = newId("chn");
-  await db
-    .prepare(
-      `INSERT INTO channels (id, company_id, kind, provider, display_number, label, default_department_id, connected_by_user_id, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
-    )
-    .bind(id, auth.companyId, body.data.kind, body.data.provider, body.data.displayNumber, body.data.label, body.data.defaultDepartmentId ?? null, auth.userId)
-    .run();
-  await audit(db, { companyId: auth.companyId, userId: auth.userId, action: "channel.added", target: id, detail: { kind: body.data.kind } });
-  return c.json({ id, status: "pending" }, 201);
-});
-
 /* ---------------- Audit log ---------------- */
 
 teamRoutes.get("/audit", requireCapability("audit.view"), async (c) => {
@@ -264,7 +214,7 @@ teamRoutes.get("/audit", requireCapability("audit.view"), async (c) => {
 });
 
 /** Returns the ids if every one belongs to the company, otherwise null. */
-async function ownedDepartmentIds(db: D1Database, companyId: string, ids: string[]): Promise<string[] | null> {
+export async function ownedDepartmentIds(db: D1Database, companyId: string, ids: string[]): Promise<string[] | null> {
   const unique = [...new Set(ids)];
   if (!unique.length) return [];
   const rows = await db

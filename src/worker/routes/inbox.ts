@@ -2,9 +2,14 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { audit } from "../lib/audit.ts";
 import { requireCapability } from "../lib/auth.ts";
-import { chooseChannel, whatsappWindowHoursLeft } from "../lib/channels.ts";
+import { AiUnavailable, draftReply, summarize } from "../lib/ai.ts";
+import { afterInbound } from "../lib/automations.ts";
+import { whatsappWindowHoursLeft } from "../lib/channels.ts";
+import { assertWithinLimit, incrementUsage, LimitError } from "../lib/limits.ts";
+import { sendTemplate, sendText } from "../lib/messaging.ts";
+import { background } from "../lib/outbound.ts";
 import { parseBody } from "../lib/http.ts";
-import { newId, nowIso } from "../lib/ids.ts";
+import { newId } from "../lib/ids.ts";
 import { recordInbound } from "../lib/inbound.ts";
 import { can, canReassign, canSeeConversation } from "../lib/permissions.ts";
 import type { AppEnv, AuthContext } from "../types.ts";
@@ -21,7 +26,7 @@ interface ConversationRow {
 }
 
 /** SQL filter that limits conversations to what the signed-in user may see. */
-function visibility(auth: AuthContext): { sql: string; args: unknown[] } {
+export function visibility(auth: AuthContext): { sql: string; args: unknown[] } {
   if (can(auth.role, "conversations.viewAll")) return { sql: "", args: [] };
   const depts = auth.departmentIds;
   const inList = depts.length ? `cv.department_id IN (${depts.map(() => "?").join(",")}) OR ` : "";
@@ -40,9 +45,11 @@ inboxRoutes.get("/conversations", async (c) => {
   const dept = c.req.query("department") ?? "";
   const status = c.req.query("status") ?? "open";
   const mine = c.req.query("mine") === "1";
+  const q = (c.req.query("q") ?? "").trim();
+  const like = `%${q}%`;
   const rows = await c.env.DB
     .prepare(
-      `SELECT cv.*, ct.full_name AS contact_name, ct.phone_e164, ct.preferred_channel, ct.last_inbound_at, ct.contact_type,
+      `SELECT cv.*, ct.full_name AS contact_name, ct.phone_e164, ct.preferred_channel, ct.last_inbound_at, ct.contact_type, ct.lead_score, ct.opted_out_at, ct.language,
               d.name AS department_name, d.color AS department_color, u.full_name AS assigned_name
          FROM conversations cv
          JOIN contacts ct ON ct.id = cv.contact_id AND ct.company_id = cv.company_id
@@ -52,9 +59,10 @@ inboxRoutes.get("/conversations", async (c) => {
           AND (? = '' OR cv.department_id = ?)
           AND (? = 'all' OR cv.status = ?)
           AND (? = 0 OR cv.assigned_user_id = ?)
+          AND (? = '' OR ct.full_name LIKE ? OR ct.phone_e164 LIKE ? OR cv.last_message_preview LIKE ?)
         ORDER BY cv.last_message_at DESC LIMIT 200`,
     )
-    .bind(auth.companyId, ...v.args, dept, dept, status, status, mine ? 1 : 0, auth.userId)
+    .bind(auth.companyId, ...v.args, dept, dept, status, status, mine ? 1 : 0, auth.userId, q, like, like, like)
     .all<Record<string, string | null>>();
   return c.json({
     conversations: rows.results.map((r) => ({ ...r, whatsappWindowHoursLeft: whatsappWindowHoursLeft(r.last_inbound_at ?? null) })),
@@ -85,54 +93,66 @@ const sendSchema = z.object({
 
 /**
  * Send a reply. The platform picks WhatsApp while the 24-hour window is open, otherwise
- * SMS, otherwise tells the agent a WhatsApp template is required. Messages are queued
- * here; the provider senders deliver them once numbers are connected.
+ * SMS, otherwise tells the agent a WhatsApp template is required, then delivers it
+ * through the company's own number.
  */
 inboxRoutes.post("/conversations/:id/messages", requireCapability("messages.send"), async (c) => {
   const body = await parseBody(c, sendSchema);
   if (!body.ok) return body.res;
   const auth = c.get("auth");
+  const convo = await loadVisibleConversation(c.env.DB, auth, c.req.param("id"));
+  if (!convo) return c.json({ error: "Conversation not found" }, 404);
+  const res = await sendText(c.env, { companyId: auth.companyId, conversationId: convo.id, body: body.data.body, authorUserId: auth.userId, aiGenerated: body.data.aiGenerated, channel: body.data.channel });
+  if (!res.ok) return c.json({ error: res.error, templateRequired: res.templateRequired ?? false }, 409);
+  return c.json({ id: res.messageId, channel: res.channel, status: res.status }, 201);
+});
+
+/** Send an approved WhatsApp template (needed after the 24-hour window closes). */
+inboxRoutes.post("/conversations/:id/template", requireCapability("messages.send"), async (c) => {
+  const body = await parseBody(c, z.object({ name: z.string().min(1).max(512), params: z.array(z.string().max(1000)).max(10).default([]) }));
+  if (!body.ok) return body.res;
+  const auth = c.get("auth");
+  const convo = await loadVisibleConversation(c.env.DB, auth, c.req.param("id"));
+  if (!convo) return c.json({ error: "Conversation not found" }, 404);
+  const res = await sendTemplate(c.env, { companyId: auth.companyId, conversationId: convo.id, templateName: body.data.name, params: body.data.params, authorUserId: auth.userId });
+  if (!res.ok) return c.json({ error: res.error }, 409);
+  return c.json({ id: res.messageId, channel: res.channel, status: res.status }, 201);
+});
+
+/** AI: draft the next reply for the agent to review and edit before sending. */
+inboxRoutes.post("/conversations/:id/ai/draft", requireCapability("messages.send"), async (c) => {
+  const auth = c.get("auth");
   const db = c.env.DB;
   const convo = await loadVisibleConversation(db, auth, c.req.param("id"));
   if (!convo) return c.json({ error: "Conversation not found" }, 404);
-  const [contact, channels] = await Promise.all([
-    db
-      .prepare("SELECT preferred_channel, whatsapp_opt_in, sms_opt_in, last_inbound_at FROM contacts WHERE id = ? AND company_id = ?")
-      .bind(convo.contact_id, auth.companyId)
-      .first<{ preferred_channel: string; whatsapp_opt_in: number; sms_opt_in: number; last_inbound_at: string | null }>(),
-    db.prepare("SELECT kind FROM channels WHERE company_id = ? AND status IN ('active', 'pending')").bind(auth.companyId).all<{ kind: string }>(),
-  ]);
-  if (!contact) return c.json({ error: "Contact not found" }, 404);
-  const choice = chooseChannel({
-    preferred: contact.preferred_channel === "sms" ? "sms" : "whatsapp",
-    requested: body.data.channel,
-    whatsappOptIn: !!contact.whatsapp_opt_in,
-    smsOptIn: !!contact.sms_opt_in,
-    hasWhatsappChannel: channels.results.some((r) => r.kind === "whatsapp"),
-    hasSmsChannel: channels.results.some((r) => r.kind === "sms"),
-    lastInboundAt: contact.last_inbound_at,
-  });
-  if (choice.channel === null) return c.json({ error: choice.reason }, 409);
-  if (choice.channel === "whatsapp" && choice.mode === "template_required") {
-    return c.json({ error: "The 24-hour WhatsApp window is closed. Send an approved template or switch to SMS.", templateRequired: true }, 409);
+  try {
+    await assertWithinLimit(db, auth.companyId, auth.plan, "aiDraftsPerMonth");
+    const draft = await draftReply(c.env, auth.companyId, convo.id);
+    await incrementUsage(db, auth.companyId, "aiDraftsPerMonth");
+    return c.json({ draft });
+  } catch (e) {
+    if (e instanceof LimitError) return c.json({ error: e.message }, 402);
+    if (e instanceof AiUnavailable) return c.json({ error: e.message }, 503);
+    throw e;
   }
-  const id = newId("msg");
-  const now = nowIso();
-  await db.batch([
-    db
-      .prepare(
-        `INSERT INTO messages (id, company_id, conversation_id, direction, channel, body, status, author_user_id, ai_generated, created_at)
-         VALUES (?, ?, ?, 'outbound', ?, ?, 'queued', ?, ?, ?)`,
-      )
-      .bind(id, auth.companyId, convo.id, choice.channel, body.data.body, auth.userId, body.data.aiGenerated ? 1 : 0, now),
-    db
-      .prepare(
-        `UPDATE conversations SET last_message_at = ?, last_message_preview = ?,
-                assigned_user_id = COALESCE(assigned_user_id, ?) WHERE id = ? AND company_id = ?`,
-      )
-      .bind(now, body.data.body.slice(0, 140), auth.userId, convo.id, auth.companyId),
-  ]);
-  return c.json({ id, channel: choice.channel, status: "queued" }, 201);
+});
+
+/** AI: summarize the chat, score the lead and suggest the next step (saved on the client). */
+inboxRoutes.post("/conversations/:id/ai/summary", async (c) => {
+  const auth = c.get("auth");
+  const db = c.env.DB;
+  const convo = await loadVisibleConversation(db, auth, c.req.param("id"));
+  if (!convo) return c.json({ error: "Conversation not found" }, 404);
+  try {
+    await assertWithinLimit(db, auth.companyId, auth.plan, "aiDraftsPerMonth");
+    const insight = await summarize(c.env, auth.companyId, convo.id);
+    await incrementUsage(db, auth.companyId, "aiDraftsPerMonth");
+    return c.json({ insight });
+  } catch (e) {
+    if (e instanceof LimitError) return c.json({ error: e.message }, 402);
+    if (e instanceof AiUnavailable) return c.json({ error: e.message }, 503);
+    throw e;
+  }
 });
 
 /** Internal note visible only to the team. */
@@ -175,6 +195,12 @@ inboxRoutes.post("/conversations/:id/assign", async (c) => {
     const dept = await db.prepare("SELECT 1 FROM departments WHERE id = ? AND company_id = ?").bind(body.data.departmentId, auth.companyId).first();
     if (!dept) return c.json({ error: "Department not found" }, 400);
   }
+  // Moving a chat to another department releases it from someone who is not in that department.
+  let release = false;
+  if (body.data.departmentId && body.data.userId === undefined && convo.assigned_user_id) {
+    release = !(await db.prepare("SELECT 1 FROM department_members WHERE department_id = ? AND user_id = ? AND company_id = ?").bind(body.data.departmentId, convo.assigned_user_id, auth.companyId).first());
+  }
+  if (release) body.data.userId = null;
   await db
     .prepare(
       `UPDATE conversations SET assigned_user_id = CASE WHEN ? THEN ? ELSE assigned_user_id END,
@@ -201,6 +227,8 @@ inboxRoutes.post("/simulate-inbound", requireCapability("channels.manage"), asyn
     }),
   );
   if (!body.ok) return body.res;
-  const result = await recordInbound(c.env.DB, c.get("auth").companyId, body.data);
+  const companyId = c.get("auth").companyId;
+  const result = await recordInbound(c.env.DB, companyId, body.data);
+  await background(c, afterInbound(c.env, companyId, result, body.data.text));
   return c.json(result, 201);
 });

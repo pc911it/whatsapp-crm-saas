@@ -1,6 +1,7 @@
 import { getPack, type IndustryId } from "../../shared/packs/index.ts";
 import { TRIAL_DAYS } from "../../shared/plans.ts";
 import { newId, nowIso, slugify } from "./ids.ts";
+import { paramCount } from "./messaging.ts";
 
 /**
  * Create a company with its owner and install its industry pack: departments,
@@ -60,6 +61,17 @@ export async function provisionCompany(
         .prepare("INSERT INTO automations (id, company_id, pack_key, name, trigger_json, actions_json, enabled) VALUES (?, ?, ?, ?, ?, ?, ?)")
         .bind(newId("aut"), companyId, a.key, a.name, JSON.stringify(a.trigger), JSON.stringify(a.actions), a.enabledByDefault ? 1 : 0),
     );
+  }
+
+  // WhatsApp templates start as drafts; they are submitted to Meta when WhatsApp is connected.
+  for (const t of pack.templates) {
+    for (const lang of ["en", "es"] as const) {
+      stmts.push(
+        db
+          .prepare("INSERT INTO wa_templates (id, company_id, name, language, category, body, param_count) VALUES (?, ?, ?, ?, ?, ?, ?)")
+          .bind(newId("tpl"), companyId, t.key, lang, t.category, t.body[lang], paramCount(t.body[lang])),
+      );
+    }
   }
 
   await db.batch(stmts);

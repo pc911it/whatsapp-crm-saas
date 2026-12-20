@@ -56,8 +56,22 @@ export interface PipelineDef {
   stages: StageDef[];
 }
 
+/**
+ * Where each {{n}} placeholder of a template gets its value when an automation sends it.
+ * "manual" means a person fills it in, so automations create a task instead of sending.
+ */
+export type TemplateParamSource =
+  | "contact.first_name"
+  | "company.name"
+  | "company.review_link"
+  | "company.booking_link"
+  | "deal.title"
+  | "user.first_name"
+  | "manual";
+
 export interface TemplateDef {
   key: string;
+  params: TemplateParamSource[];
   category: "marketing" | "utility" | "authentication";
   body: { en: string; es: string };
 }

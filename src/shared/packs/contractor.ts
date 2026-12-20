@@ -126,11 +126,11 @@ export const contractorPack: IndustryPack = {
     },
   ],
   templates: [
-    { key: "estimate_ready", category: "utility", body: t("Hi {{1}}, your estimate for {{2}} is ready: {{3}}", "Hola {{1}}, tu presupuesto para {{2}} está listo: {{3}}") },
-    { key: "on_my_way", category: "utility", body: t("Hi {{1}}, {{2}} is on the way and should arrive around {{3}}.", "Hola {{1}}, {{2}} va en camino y llegará cerca de las {{3}}.") },
-    { key: "invoice_reminder", category: "utility", body: t("Hi {{1}}, invoice {{2}} for {{3}} is due. Pay here: {{4}}", "Hola {{1}}, la factura {{2}} por {{3}} está pendiente. Paga aquí: {{4}}") },
-    { key: "review_request", category: "marketing", body: t("Thanks for choosing {{1}}! Would you leave us a quick review? {{2}}", "¡Gracias por elegir {{1}}! ¿Nos dejas una reseña? {{2}}") },
-    { key: "seasonal_service", category: "marketing", body: t("Hi {{1}}, it's time for your {{2}}. Reply YES to book.", "Hola {{1}}, es momento de tu {{2}}. Responde SÍ para agendar.") },
+    { key: "estimate_ready", params: ["contact.first_name", "deal.title", "manual"], category: "utility", body: t("Hi {{1}}, your estimate for {{2}} is ready: {{3}}", "Hola {{1}}, tu presupuesto para {{2}} está listo: {{3}}") },
+    { key: "on_my_way", params: ["contact.first_name", "user.first_name", "manual"], category: "utility", body: t("Hi {{1}}, {{2}} is on the way and should arrive around {{3}}.", "Hola {{1}}, {{2}} va en camino y llegará cerca de las {{3}}.") },
+    { key: "invoice_reminder", params: ["contact.first_name", "manual", "manual", "manual"], category: "utility", body: t("Hi {{1}}, invoice {{2}} for {{3}} is due. Pay here: {{4}}", "Hola {{1}}, la factura {{2}} por {{3}} está pendiente. Paga aquí: {{4}}") },
+    { key: "review_request", params: ["company.name", "company.review_link"], category: "marketing", body: t("Thanks for choosing {{1}}! Would you leave us a quick review? {{2}}", "¡Gracias por elegir {{1}}! ¿Nos dejas una reseña? {{2}}") },
+    { key: "seasonal_service", params: ["contact.first_name", "manual"], category: "marketing", body: t("Hi {{1}}, it's time for your {{2}}. Reply YES to book.", "Hola {{1}}, es momento de tu {{2}}. Responde SÍ para agendar.") },
   ],
   automations: [
     { key: "photo_intake", name: "Photo intake", description: "When a customer sends photos, AI tags the trade and urgency and creates a job.", trigger: { type: "new_contact" }, actions: [{ type: "ai_reply", goal: "collect_photos_and_address" }, { type: "notify_team", message: "New job request" }], enabledByDefault: true },

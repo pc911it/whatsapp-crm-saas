@@ -156,11 +156,11 @@ export const realtorPack: IndustryPack = {
     },
   ],
   templates: [
-    { key: "new_lead_welcome", category: "utility", body: t("Hi {{1}}, thanks for reaching out to {{2}}! What area and budget are you looking at?", "Hola {{1}}, ¡gracias por contactar a {{2}}! ¿Qué zona y presupuesto tienes en mente?") },
-    { key: "showing_reminder", category: "utility", body: t("Reminder: your showing at {{1}} is tomorrow at {{2}}.", "Recordatorio: tu visita en {{1}} es mañana a las {{2}}.") },
-    { key: "new_listing_match", category: "marketing", body: t("Hi {{1}}, a new home matches what you're looking for: {{2}}, {{3}}. Want to see it?", "Hola {{1}}, una nueva propiedad coincide con lo que buscas: {{2}}, {{3}}. ¿Quieres verla?") },
-    { key: "price_drop", category: "marketing", body: t("Price drop! {{1}} is now {{2}}.", "¡Bajó de precio! {{1}} ahora está en {{2}}.") },
-    { key: "home_anniversary", category: "marketing", body: t("Happy home anniversary, {{1}}! If friends need help buying or selling, I'm here.", "¡Feliz aniversario en tu hogar, {{1}}! Si tus amigos necesitan ayuda para comprar o vender, aquí estoy.") },
+    { key: "new_lead_welcome", params: ["contact.first_name", "company.name"], category: "utility", body: t("Hi {{1}}, thanks for reaching out to {{2}}! What area and budget are you looking at?", "Hola {{1}}, ¡gracias por contactar a {{2}}! ¿Qué zona y presupuesto tienes en mente?") },
+    { key: "showing_reminder", params: ["manual", "manual"], category: "utility", body: t("Reminder: your showing at {{1}} is tomorrow at {{2}}.", "Recordatorio: tu visita en {{1}} es mañana a las {{2}}.") },
+    { key: "new_listing_match", params: ["contact.first_name", "manual", "manual"], category: "marketing", body: t("Hi {{1}}, a new home matches what you're looking for: {{2}}, {{3}}. Want to see it?", "Hola {{1}}, una nueva propiedad coincide con lo que buscas: {{2}}, {{3}}. ¿Quieres verla?") },
+    { key: "price_drop", params: ["manual", "manual"], category: "marketing", body: t("Price drop! {{1}} is now {{2}}.", "¡Bajó de precio! {{1}} ahora está en {{2}}.") },
+    { key: "home_anniversary", params: ["contact.first_name"], category: "marketing", body: t("Happy home anniversary, {{1}}! If friends need help buying or selling, I'm here.", "¡Feliz aniversario en tu hogar, {{1}}! Si tus amigos necesitan ayuda para comprar o vender, aquí estoy.") },
   ],
   automations: [
     { key: "instant_lead_reply", name: "Instant AI lead reply", description: "Answer new leads in seconds, ask budget, area, timeline and financing, then book a call or showing.", trigger: { type: "new_contact" }, actions: [{ type: "ai_reply", goal: "qualify_buyer_or_seller" }, { type: "assign", to: "round_robin" }], enabledByDefault: true },
