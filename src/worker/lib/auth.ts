@@ -36,7 +36,7 @@ export async function loadAuth(db: D1Database, token: string): Promise<AuthConte
   const row = await db
     .prepare(
       `SELECT s.id AS session_id, s.expires_at, u.id AS user_id, u.email, u.full_name, u.is_platform_admin,
-              c.id AS company_id, c.name AS company_name, c.industry, c.plan, m.role, m.is_active
+              c.id AS company_id, c.name AS company_name, c.industry, c.plan, c.plan_status, c.trial_ends_at, m.role, m.is_active
          FROM sessions s
          JOIN users u ON u.id = s.user_id
          JOIN companies c ON c.id = s.company_id
@@ -63,6 +63,8 @@ export async function loadAuth(db: D1Database, token: string): Promise<AuthConte
     companyName: String(row.company_name),
     industry: row.industry,
     plan: row.plan as PlanId,
+    planStatus: String(row.plan_status),
+    billingActive: isBillingActive(String(row.plan_status), row.trial_ends_at ? String(row.trial_ends_at) : null),
     role: row.role,
     departmentIds: depts.results.map((d) => d.department_id),
     leadDepartmentIds: depts.results.filter((d) => d.is_lead).map((d) => d.department_id),
@@ -88,3 +90,10 @@ export const requirePlatformAdmin: MiddlewareHandler<AppEnv> = async (c, next) =
   if (!c.get("auth").isPlatformAdmin) return c.json({ error: "Platform admins only" }, 403);
   await next();
 };
+
+/** A company can keep working while trialing (until the trial ends), active, or briefly past due. */
+export function isBillingActive(planStatus: string, trialEndsAt: string | null, now = nowIso()): boolean {
+  if (planStatus === "active" || planStatus === "past_due") return true;
+  if (planStatus === "trialing") return !trialEndsAt || trialEndsAt > now;
+  return false;
+}

@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { PLANS, type PlanId } from "../../shared/plans.ts";
 import { requirePlatformAdmin } from "../lib/auth.ts";
 import { parseBody } from "../lib/http.ts";
 import type { AppEnv } from "../types.ts";
@@ -19,8 +20,11 @@ platformRoutes.get("/companies", async (c) => {
               (SELECT COUNT(*) FROM messages ms WHERE ms.company_id = co.id AND ms.created_at >= datetime('now', '-30 days')) AS messages_30d
          FROM companies co ORDER BY co.created_at DESC LIMIT 500`,
     )
-    .all();
-  return c.json({ companies: rows.results });
+    .all<Record<string, string | number>>();
+  const paying = rows.results.filter((r) => r.plan_status === "active" || r.plan_status === "past_due");
+  const mrrUsd = paying.reduce((a, r) => a + (PLANS[r.plan as PlanId]?.priceMonthlyUsd ?? 0), 0);
+  const trialing = rows.results.filter((r) => r.plan_status === "trialing").length;
+  return c.json({ companies: rows.results, totals: { companies: rows.results.length, paying: paying.length, trialing, mrrUsd } });
 });
 
 platformRoutes.patch("/companies/:id", async (c) => {

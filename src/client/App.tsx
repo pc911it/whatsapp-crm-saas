@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { api, ApiError, type Me } from "./api.ts";
+import { chip, useLoad } from "./hooks.tsx";
+import { Analytics } from "./views/Analytics.tsx";
+import { Automations, Settings, Tasks } from "./views/Automations.tsx";
+import { Billing } from "./views/Billing.tsx";
+import { Channels } from "./views/Channels.tsx";
 
-type View = "inbox" | "pipeline" | "contacts" | "team" | "channels" | "platform";
+type View = "inbox" | "pipeline" | "contacts" | "tasks" | "analytics" | "automations" | "team" | "channels" | "billing" | "settings" | "platform";
 
 export function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
@@ -90,11 +95,21 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
     ["inbox", "Inbox", true],
     ["pipeline", v.deals, true],
     ["contacts", v.contacts, true],
+    ["tasks", "Tasks", true],
+    ["analytics", "Analytics", can("reports.view")],
+    ["automations", "Automations", true],
     ["team", "Team and departments", true],
     ["channels", "WhatsApp and SMS", can("channels.manage")],
+    ["billing", "Plan and billing", can("billing.manage") || can("company.manage")],
+    ["settings", "Company settings", can("company.manage")],
     ["platform", "All companies", me.user.isPlatformAdmin],
   ];
-  const [view, setView] = useState<View>("inbox");
+  const initial = new URLSearchParams(location.search).get("view") as View | null;
+  const [view, setViewState] = useState<View>(initial && views.some((x) => x[0] === initial && x[2]) ? initial : "inbox");
+  const setView = (k: View) => {
+    setViewState(k);
+    history.replaceState(null, "", k === "inbox" ? "/" : `/?view=${k}`);
+  };
   const title = views.find((x) => x[0] === view)?.[1];
 
   async function switchCompany(id: string) {
@@ -125,12 +140,23 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
       </nav>
       <main>
         <header><h1>{title}</h1></header>
+        {!me.billingActive && (
+          <div className="banner">
+            {me.planStatus === "trialing" ? "Your free trial has ended." : "Your plan is inactive."} Your data is safe and visible, but sending is paused.{" "}
+            {view !== "billing" && can("billing.manage") && <button onClick={() => setView("billing")}>Choose a plan</button>}
+          </div>
+        )}
         <div className="view">
           {view === "inbox" && <Inbox me={me} />}
           {view === "pipeline" && <Pipeline />}
           {view === "contacts" && <Contacts me={me} />}
+          {view === "tasks" && <Tasks />}
+          {view === "analytics" && <Analytics />}
+          {view === "automations" && <Automations me={me} />}
           {view === "team" && <Team me={me} />}
           {view === "channels" && <Channels />}
+          {view === "billing" && <Billing me={me} />}
+          {view === "settings" && <Settings me={me} reload={reload} />}
           {view === "platform" && <Platform />}
         </div>
       </main>
@@ -138,61 +164,87 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
   );
 }
 
-function useLoad<T>(path: string, deps: unknown[] = []): [T | null, () => void, string] {
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState("");
-  const load = useCallback(() => {
-    api<T>("GET", path).then(setData).catch((e) => setError(e.message));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, ...deps]);
-  useEffect(load, [load]);
-  return [data, load, error];
-}
-
-const chip = (ch: string) => <span className={`chip ${ch === "sms" ? "sms" : "wa"}`}>{ch === "sms" ? "SMS" : "WhatsApp"}</span>;
-
 /* ---------------- Inbox ---------------- */
+
+const TICKS: Record<string, string> = { queued: "🕓", sent: "✓", delivered: "✓✓", read: "✓✓", failed: "⚠", received: "" };
 
 function Inbox({ me }: { me: Me }) {
   const [dept, setDept] = useState("");
   const [mine, setMine] = useState(false);
-  const [list, reloadList] = useLoad<{ conversations: any[] }>(`/api/inbox/conversations?department=${dept}&mine=${mine ? 1 : 0}`, [dept, mine]);
+  const [q, setQ] = useState("");
+  const [list, reloadList] = useLoad<{ conversations: any[] }>(`/api/inbox/conversations?department=${dept}&mine=${mine ? 1 : 0}&q=${encodeURIComponent(q)}`, [dept, mine, q]);
   const [depts] = useLoad<{ departments: any[] }>("/api/departments");
   const [members] = useLoad<{ members: any[] }>("/api/members");
+  const [templates] = useLoad<{ templates: any[] }>("/api/channels/templates");
   const [sel, setSel] = useState<string | null>(null);
   const [msgs, setMsgs] = useState<any[]>([]);
   const [text, setText] = useState("");
+  const [aiText, setAiText] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+  const [insight, setInsight] = useState<any>(null);
+  const [tpl, setTpl] = useState<{ name: string; params: string[] } | null>(null);
   const convo = list?.conversations.find((c) => c.id === sel);
+  const canSend = me.capabilities.includes("messages.send");
 
   const loadMsgs = useCallback(() => {
     if (sel) api("GET", `/api/inbox/conversations/${sel}/messages`).then((d) => setMsgs(d.messages));
   }, [sel]);
   useEffect(loadMsgs, [loadMsgs]);
   useEffect(() => {
-    const t = setInterval(() => { reloadList(); loadMsgs(); }, 8000);
+    setInsight(null);
+    setTpl(null);
+    setError("");
+  }, [sel]);
+  useEffect(() => {
+    const t = setInterval(() => { reloadList(); loadMsgs(); }, 6000);
     return () => clearInterval(t);
   }, [reloadList, loadMsgs]);
 
-  async function send(kind: "reply" | "note") {
-    if (!sel || !text.trim()) return;
+  async function run<T>(label: string, fn: () => Promise<T>): Promise<T | undefined> {
     setError("");
+    setBusy(label);
     try {
-      await api("POST", `/api/inbox/conversations/${sel}/${kind === "note" ? "notes" : "messages"}`, { body: text });
-      setText("");
-      loadMsgs();
-      reloadList();
+      return await fn();
     } catch (e: any) {
       setError(e.message);
+      if (e.data?.templateRequired) setTpl({ name: "", params: [] });
+    } finally {
+      setBusy("");
+    }
+  }
+  async function send(kind: "reply" | "note") {
+    if (!sel || !text.trim()) return;
+    const ok = await run(kind, () => api("POST", `/api/inbox/conversations/${sel}/${kind === "note" ? "notes" : "messages"}`, { body: text, aiGenerated: kind === "reply" && aiText !== null && text === aiText }));
+    if (ok) {
+      setText("");
+      setAiText(null);
+      loadMsgs();
+      reloadList();
+    }
+  }
+  async function draft() {
+    const r = await run("draft", () => api("POST", `/api/inbox/conversations/${sel}/ai/draft`));
+    if (r) {
+      setText(r.draft);
+      setAiText(r.draft);
+    }
+  }
+  async function summary() {
+    const r = await run("summary", () => api("POST", `/api/inbox/conversations/${sel}/ai/summary`));
+    if (r) setInsight(r.insight);
+  }
+  async function sendTemplate() {
+    if (!tpl?.name) return;
+    const ok = await run("template", () => api("POST", `/api/inbox/conversations/${sel}/template`, tpl));
+    if (ok) {
+      setTpl(null);
+      loadMsgs();
     }
   }
   async function assign(body: object) {
-    try {
-      await api("POST", `/api/inbox/conversations/${sel}/assign`, body);
-      reloadList();
-    } catch (e: any) {
-      setError(e.message);
-    }
+    await run("assign", () => api("POST", `/api/inbox/conversations/${sel}/assign`, body));
+    reloadList();
   }
   async function simulate() {
     const phone = prompt("Client phone (+1...)", "+13055550123");
@@ -202,13 +254,20 @@ function Inbox({ me }: { me: Me }) {
     reloadList();
   }
 
+  const lang = convo?.language === "es" ? "es" : "en";
+  const tplOptions = (templates?.templates ?? []).filter((t) => t.language === lang || !templates?.templates.some((x) => x.name === t.name && x.language === lang));
+  const chosen = tplOptions.find((t) => t.name === tpl?.name);
+
   return (
     <>
       {me.capabilities.includes("channels.manage") && (
-        <p className="note">Until your WhatsApp number is connected, use <button className="chip" onClick={simulate}>Simulate an incoming message</button> to try routing and replies.</p>
+        <p className="note">Testing without a phone? <button className="chip" onClick={simulate}>Simulate an incoming message</button></p>
       )}
-      <div className="inbox">
+      <div className={`inbox${sel ? " has-sel" : ""}`}>
         <div className="list">
+          <div className="filters">
+            <input aria-label="Search chats" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
           <div className="filters">
             <select aria-label="Department" value={dept} onChange={(e) => setDept(e.target.value)}>
               <option value="">All my departments</option>
@@ -220,6 +279,7 @@ function Inbox({ me }: { me: Me }) {
           {list?.conversations.map((c) => (
             <button key={c.id} className={`conv${c.id === sel ? " on" : ""}`} onClick={() => setSel(c.id)}>
               <b>{c.contact_name}</b> {c.unread_count > 0 && <span className="chip wa">{c.unread_count}</span>}
+              {c.lead_score !== null && c.lead_score !== undefined && <span className={`chip score${c.lead_score >= 70 ? " hot" : ""}`}>{c.lead_score}</span>}
               <p>{c.last_message_preview}</p>
               <span className="chip" style={{ background: c.department_color + "22", color: c.department_color }}>{c.department_name ?? "No department"}</span>{" "}
               {chip(c.preferred_channel)} {c.assigned_name && <span className="chip">{c.assigned_name}</span>}
@@ -230,8 +290,9 @@ function Inbox({ me }: { me: Me }) {
           {!convo ? <div className="empty">Pick a conversation</div> : (
             <>
               <div className="th">
+                <button className="chip back" onClick={() => setSel(null)} aria-label="Back to chats">◀</button>
                 <b>{convo.contact_name}</b> <span className="note">{convo.phone_e164}</span>
-                <span className="note">{convo.whatsappWindowHoursLeft > 0 ? `WhatsApp window open ${convo.whatsappWindowHoursLeft} h` : "WhatsApp window closed"}</span>
+                {convo.opted_out_at ? <span className="chip">Opted out</span> : <span className="note">{convo.whatsappWindowHoursLeft > 0 ? `WhatsApp window open ${convo.whatsappWindowHoursLeft} h` : "WhatsApp window closed"}</span>}
                 <select aria-label="Department" value={convo.department_id ?? ""} onChange={(e) => assign({ departmentId: e.target.value })}>
                   {depts?.departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                 </select>
@@ -240,21 +301,52 @@ function Inbox({ me }: { me: Me }) {
                   {members?.members.filter((m) => m.is_active).map((m) => <option key={m.id} value={m.id}>{m.full_name}</option>)}
                 </select>
                 <button className="chip" onClick={() => assign({ status: "closed" })}>Close</button>
+                <button className="chip" disabled={!!busy} onClick={summary}>{busy === "summary" ? "Thinking…" : "✨ Summary"}</button>
               </div>
+              {insight && (
+                <div className="insight">
+                  <b>Lead score {insight.leadScore}</b> · {insight.sentiment}
+                  <div>{insight.summary}</div>
+                  {insight.nextStep && <div className="note">Next step: {insight.nextStep}</div>}
+                </div>
+              )}
               <div className="msgs">
                 {msgs.map((m) => (
-                  <div key={m.id} className={`m ${m.direction} ${m.channel}`}>
+                  <div key={m.id} className={`m ${m.direction} ${m.channel}${m.status === "failed" ? " failed" : ""}`}>
                     {m.body}
-                    <small>{m.direction === "note" ? `Note · ${m.author_name}` : `${m.channel} · ${m.status}`}{m.author_name && m.direction === "outbound" ? ` · ${m.author_name}` : ""} · {m.created_at.slice(11, 16)}</small>
+                    <small>
+                      {m.direction === "note" ? `Note${m.author_name ? ` · ${m.author_name}` : ""}` : m.channel === "sms" ? "SMS" : "WhatsApp"}
+                      {m.ai_generated ? " · AI" : ""}
+                      {m.author_name && m.direction === "outbound" ? ` · ${m.author_name}` : ""} · {m.created_at.slice(11, 16)}{" "}
+                      {m.direction === "outbound" && <span className={`tick ${m.status}`} title={m.error || m.status}>{TICKS[m.status] ?? m.status}</span>}
+                    </small>
+                    {m.status === "failed" && m.error && <small className="err">{m.error}</small>}
                   </div>
                 ))}
               </div>
+              {tpl && canSend && (
+                <div className="tplbox">
+                  <label>Approved template
+                    <select value={tpl.name} onChange={(e) => setTpl({ name: e.target.value, params: [] })}>
+                      <option value="">Choose…</option>
+                      {tplOptions.map((t) => <option key={t.id} value={t.name} disabled={t.status !== "approved"}>{t.name.replace(/_/g, " ")}{t.status !== "approved" ? ` (${t.status})` : ""}</option>)}
+                    </select>
+                  </label>
+                  {chosen && <p className="note">{chosen.body}</p>}
+                  {chosen && Array.from({ length: chosen.param_count }, (_, i) => (
+                    <input key={i} aria-label={`Value ${i + 1}`} placeholder={`Value for {{${i + 1}}}`} value={tpl.params[i] ?? ""} onChange={(e) => { const p = [...tpl.params]; p[i] = e.target.value; setTpl({ ...tpl, params: p }); }} />
+                  ))}
+                  <div className="row"><button className="btn" disabled={!chosen || !!busy} onClick={sendTemplate}>Send template</button><button className="btn ghost" onClick={() => setTpl(null)}>Cancel</button></div>
+                </div>
+              )}
               <div className="comp">
                 <textarea aria-label="Message" value={text} onChange={(e) => setText(e.target.value)} placeholder="Write a reply or an internal note" />
                 {error && <div className="err">{error}</div>}
                 <div className="row">
-                  <button className="btn" onClick={() => send("reply")}>Send to client</button>
-                  <button className="btn ghost" onClick={() => send("note")}>Add internal note</button>
+                  <button className="btn" disabled={!canSend || !!busy} onClick={() => send("reply")}>{busy === "reply" ? "Sending…" : "Send to client"}</button>
+                  <button className="btn ghost" disabled={!!busy} onClick={() => send("note")}>Add internal note</button>
+                  <button className="btn ghost" disabled={!canSend || !!busy} onClick={draft}>{busy === "draft" ? "Writing…" : "✨ AI draft"}</button>
+                  <button className="btn ghost" disabled={!canSend} onClick={() => setTpl(tpl ? null : { name: "", params: [] })}>Template</button>
                 </div>
               </div>
             </>
@@ -507,59 +599,26 @@ function Team({ me }: { me: Me }) {
   );
 }
 
-/* ---------------- Channels ---------------- */
-
-function Channels() {
-  const [data, reload] = useLoad<{ channels: any[] }>("/api/channels");
-  const [depts] = useLoad<{ departments: any[] }>("/api/departments");
-  const [f, setF] = useState({ kind: "whatsapp", displayNumber: "", label: "", defaultDepartmentId: "" });
-  const [error, setError] = useState("");
-  async function add(e: FormEvent) {
-    e.preventDefault();
-    setError("");
-    try {
-      await api("POST", "/api/channels", { ...f, provider: f.kind === "whatsapp" ? "meta" : "twilio", defaultDepartmentId: f.defaultDepartmentId || undefined });
-      setF({ kind: "whatsapp", displayNumber: "", label: "", defaultDepartmentId: "" });
-      reload();
-    } catch (err: any) {
-      setError([err.message, ...(err.data?.issues ?? [])].join(". "));
-    }
-  }
-  return (
-    <>
-      <div className="card">
-        <h3>Connected numbers</h3>
-        {data?.channels.length === 0 && <p className="note">No numbers yet. Add your WhatsApp Business number below.</p>}
-        <table>
-          <tbody>{data?.channels.map((c) => <tr key={c.id}><td>{chip(c.kind)}</td><td>{c.display_number}</td><td>{c.label}</td><td><span className="chip">{c.status}</span></td></tr>)}</tbody>
-        </table>
-      </div>
-      <form className="card" onSubmit={add}>
-        <h3>Connect a number</h3>
-        <div className="row">
-          <label>Channel<select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}><option value="whatsapp">WhatsApp (Meta)</option><option value="sms">SMS (Twilio)</option></select></label>
-          <label>Number<input required placeholder="+13055550100" value={f.displayNumber} onChange={(e) => setF({ ...f, displayNumber: e.target.value })} /></label>
-          <label>Label<input placeholder="Main office" value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} /></label>
-          <label>Chats go to<select value={f.defaultDepartmentId} onChange={(e) => setF({ ...f, defaultDepartmentId: e.target.value })}><option value="">Route by keywords</option>{depts?.departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
-        </div>
-        {error && <p className="err">{error}</p>}
-        <button className="btn" style={{ marginTop: 12 }}>Add number</button>
-        <p className="note">The number is saved as pending. Meta's WhatsApp signup and SMS registration finish the connection in the next release.</p>
-      </form>
-    </>
-  );
-}
-
 /* ---------------- Platform super-admin ---------------- */
 
 function Platform() {
-  const [data] = useLoad<{ companies: any[] }>("/api/platform/companies");
+  const [data] = useLoad<{ companies: any[]; totals: any }>("/api/platform/companies");
   return (
+    <>
+    {data && (
+      <div className="tiles">
+        <div className="tile"><span>Companies</span><b>{data.totals.companies}</b></div>
+        <div className="tile"><span>Paying</span><b>{data.totals.paying}</b></div>
+        <div className="tile"><span>On trial</span><b>{data.totals.trialing}</b></div>
+        <div className="tile"><span>Monthly revenue</span><b>${data.totals.mrrUsd.toLocaleString()}</b></div>
+      </div>
+    )}
     <div className="card">
       <table>
         <thead><tr><th>Company</th><th>Industry</th><th>Plan</th><th>Seats</th><th>Contacts</th><th>Numbers</th><th>Messages 30 days</th></tr></thead>
         <tbody>{data?.companies.map((c) => <tr key={c.id}><td>{c.name}</td><td>{c.industry}</td><td>{c.plan} · {c.plan_status}</td><td>{c.seats}</td><td>{c.contacts}</td><td>{c.channels}</td><td>{c.messages_30d}</td></tr>)}</tbody>
       </table>
     </div>
+    </>
   );
 }

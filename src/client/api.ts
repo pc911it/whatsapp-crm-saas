@@ -21,6 +21,8 @@ export interface Me {
   company: { id: string; name: string; industry: string; plan: string; plan_status: string; trial_ends_at: string };
   companies: Array<{ id: string; name: string; role: string }>;
   role: string;
+  planStatus: string;
+  billingActive: boolean;
   capabilities: string[];
   departmentIds: string[];
   plan: { name: string; limits: Record<string, number> };
